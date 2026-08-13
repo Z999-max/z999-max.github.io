@@ -1,13 +1,187 @@
 <!DOCTYPE html>
-<html>
-<head><title>Test Page</title></head>
-<body><h1>Hello GitHub Pages!</h1>
-<a href="./files/my-small-image.tar">下载小型镜像包</a>
-<h1>Docker 镜像下载中心</h1>
-<p>请点击下方按钮前往发布页下载最新镜像：</p>
-<a href="https://github.com/Z999-max/z999-max.github.io/releases/latest" target="_blank">
-    <button>前往下载页</button>
-</a>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Docker 镜像离线包自动生成器</title>
+    <style>
+        :root {
+            --primary: #24292e;
+            --primary-hover: #1f2327;
+            --accent: #0969da;
+            --bg: #f6f8fa;
+            --card-bg: #ffffff;
+            --text: #24292f;
+            --border: #d0d7de;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 40px 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+
+        .container {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 32px;
+            max-width: 500px;
+            width: 100%;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }
+
+        h2 {
+            margin-top: 0;
+            font-size: 24px;
+            font-weight: 600;
+            color: var(--primary);
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 12px;
+        }
+
+        p {
+            font-size: 14px;
+            color: #57606a;
+            line-height: 1.5;
+        }
+
+        .form-group {
+            margin-top: 24px;
+        }
+
+        label {
+            display: block;
+            font-weight: 600;
+            font-size: 14px;
+            margin-bottom: 8px;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 8px 12px;
+            font-size: 14px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            box-sizing: border-box;
+            background-color: #fafafa;
+            transition: border-color 0.2s;
+        }
+
+        input[type="text"]:focus {
+            outline: none;
+            border-color: var(--accent);
+            background-color: #fff;
+            box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.15);
+        }
+
+        .btn {
+            display: block;
+            width: 100%;
+            padding: 12px;
+            background-color: var(--accent);
+            color: #fff;
+            border: 1px solid rgba(27, 31, 36, 0.15);
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            text-align: center;
+            margin-top: 20px;
+            box-sizing: border-box;
+            text-decoration: none;
+        }
+
+        .btn:hover {
+            background-color: #0c61c9;
+        }
+
+        .tips {
+            margin-top: 20px;
+            background-color: #ddf4ff;
+            border: 1px solid rgba(84, 174, 255, 0.4);
+            padding: 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            color: #0969da;
+        }
+
+        .tips code {
+            background: rgba(255,255,255,0.7);
+            padding: 2px 4px;
+            border-radius: 3px;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Docker 镜像下载中心</h2>
+    <p>输入你需要的 Docker 镜像完整名称与标签，系统将通过 GitHub Actions 自动拉取、打包并生成下载链接。</p>
+    
+    <div class="form-group">
+        <label for="imageInput">Docker 镜像名称 / 地址</label>
+        <input type="text" id="imageInput" placeholder="例如: nginx:alpine 或 mysql:8.0" autocomplete="off">
+    </div>
+
+    <a href="#" id="submitBtn" class="btn" target="_blank">提交下载请求</a>
+
+    <div class="tips">
+        💡 <strong>使用提示：</strong><br>
+        点击按钮后会跳转到 GitHub Issue 页面，直接点击 <strong>"Submit new issue"</strong> 即可触发自动化打包。构建完成后，请前往仓库的 <strong>Releases</strong> 页面下载。
+    </div>
+</div>
+
+<script>
+    // ⚠️ 请在此处替换为您自己的 GitHub 用户名和仓库名称
+    const GITHUB_USER = "你的GitHub用户名";
+    const GITHUB_REPO = "你的仓库名称";
+
+    const imageInput = document.getElementById('imageInput');
+    const submitBtn = document.getElementById('submitBtn');
+
+    // 动态生成 GitHub Issue 链接
+    function updateLink() {
+        const imageName = imageInput.value.trim();
+        
+        if (imageName === "") {
+            // 如果输入为空，跳转到新建 Issue 基础页
+            submitBtn.href = `https://github.com{GITHUB_USER}/${GITHUB_REPO}/issues/new`;
+            return;
+        }
+
+        // 拼接带有指定 Title 的 Issue URL
+        // title 对应 Actions 捕获的参数
+        // body 作为附带描述提交
+        const title = encodeURIComponent(imageName);
+        const body = encodeURIComponent(`此 Issue 由网页端下载器自动生成。\n目标镜像: ${imageName}\n请勿修改标题，直接提交即可。`);
+        
+        submitBtn.href = `https://github.com{GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${title}&body=${body}`;
+    }
+
+    // 监听输入框变化，实时更新跳转链接
+    imageInput.addEventListener('input', updateLink);
+
+    // 首次初始化
+    updateLink();
+
+    // 点击拦截校验
+    submitBtn.addEventListener('click', function(e) {
+        if (imageInput.value.trim() === "") {
+            e.preventDefault();
+            alert("请先输入需要下载的 Docker 镜像名称！");
+            imageInput.focus();
+        }
+    });
+</script>
 
 </body>
 </html>
