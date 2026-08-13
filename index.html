@@ -148,24 +148,25 @@
     const imageInput = document.getElementById('imageInput');
     const submitBtn = document.getElementById('submitBtn');
 
-    // 动态生成 GitHub Issue 链接
-    function updateLink() {
-        const imageName = imageInput.value.trim();
-        
-        if (imageName === "") {
-            // 如果输入为空，跳转到新建 Issue 基础页
-            submitBtn.href = `https://github.com{GITHUB_USER}/${GITHUB_REPO}/issues/new`;
-            return;
-        }
-
-        // 拼接带有指定 Title 的 Issue URL
-        // title 对应 Actions 捕获的参数
-        // body 作为附带描述提交
-        const title = encodeURIComponent(imageName);
-        const body = encodeURIComponent(`此 Issue 由网页端下载器自动生成。\n目标镜像: ${imageName}\n请勿修改标题，直接提交即可。`);
-        
-        submitBtn.href = `https://github.com{GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${title}&body=${body}`;
+    
+// 动态生成 GitHub Issue 链接（修复特殊字符报错版）
+function updateLink() {
+    const imageName = imageInput.value.trim();
+    
+    if (imageName === "") {
+        submitBtn.href = `https://github.com{GITHUB_USER}/${GITHUB_REPO}/issues/new`;
+        return;
     }
+
+    // 🔥 核心修复：必须先对镜像名称进行 encodeURIComponent 编码，再拼接到 URL 中
+    const encodedTitle = encodeURIComponent(imageName);
+    const bodyText = `此 Issue 由网页端下载器自动生成。\n目标镜像: ${imageName}\n请勿修改标题，直接提交即可。`;
+    const encodedBody = encodeURIComponent(bodyText);
+    
+    // 使用编码后的参数进行拼接
+    submitBtn.href = `https://github.com{GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${encodedTitle}&body=${encodedBody}`;
+}
+
 
     // 监听输入框变化，实时更新跳转链接
     imageInput.addEventListener('input', updateLink);
