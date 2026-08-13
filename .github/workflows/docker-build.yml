@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions: # 显式声明权限，防止 GITHUB_TOKEN 权限不足导致无法创建 Release
+    permissions:
       contents: write
       issues: write
     steps:
@@ -16,31 +16,57 @@ jobs:
       - name: 提取用户输入的镜像地址
         id: get-image
         run: |
-          # 去除首尾空格，防止因用户输入多余空格导致拉取失败
           IMAGE_NAME=$(echo "${{ github.event.issue.title }}" | xargs)
           echo "image_name=$IMAGE_NAME" >> $GITHUB_OUTPUT
       
-      - name: 拉取镜像并导出tar包
+      - name: 拉取镜像并打包压缩 (智能切分突破2GB)
         run: |
           docker pull ${{ steps.get-image.outputs.image_name }}
-          # 转换非法字符为标准文件名
-          OUTPUT_NAME=$(echo "${{ steps.get-image.outputs.image_name }}" | tr '/' '_' | tr ':' '-').tar
-          docker save ${{ steps.get-image.outputs.image_name }} -o "$OUTPUT_NAME"
-          # 传递文件名给下一个步骤
-          echo "output_name=$OUTPUT_NAME" >> $GITHUB_ENV
+          
+          # 1. 转换生成基础文件名
+          BASE_NAME=$(echo "${{ steps.get-image.outputs.image_name }}" | tr '/' '_' | tr ':' '-')
+          FULL_FILE="${BASE_NAME}.tar.gz"
+          
+          # 2. 导出并进行 gzip 压缩
+          docker save ${{ steps.get-image.outputs.image_name }} | gzip > "$FULL_FILE"
+          
+          # 3. 检查文件大小，如果大于 1.5GB (1500M) 则进行切分
+          FILE_SIZE_MB=$(du -m "$FULL_FILE" | cut -f1)
+          if [ "$FILE_SIZE_MB" -gt 1500 ]; then
+            echo "⚠️ 文件体积为 ${FILE_SIZE_MB}MB，超过安全阈值，启动分卷切分..."
+            # 切分成每个最大 1500M 的文件，后缀为 .00, .01, .02 ...
+            split -b 1500M -d --numeric-suffixes=00 "$FULL_FILE" "${FULL_FILE}."
+            # 删除原本的超大单文件，防止它被错误上传
+            rm "$FULL_FILE"
+            # 标记为切分模式
+            echo "IS_SPLIT=true" >> $GITHUB_ENV
+          else
+            echo "✅ 文件体积为 ${FILE_SIZE_MB}MB，无需切分。"
+            echo "IS_SPLIT=false" >> $GITHUB_ENV
+          fi
+          
+          # 4. 将基础名字传递给下一步
+          echo "base_name=$BASE_NAME" >> $GITHUB_ENV
       
       - name: 设置版本号
         id: set-tag
         run: |
-          # 必须在环境变量或单独步骤中生成日期，不能在 with 参数中直接使用 $(date) 变量语法
           echo "release_tag=auto-release-$(date +%Y%m%d%H%M%S)" >> $GITHUB_OUTPUT
 
       - name: 上传镜像到Release生成下载链接
-        uses: softprops/action-gh-release@v2 # 升级至稳定大版本 v2
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.set-tag.outputs.release_tag }}
-          files: ./${{ env.output_name }}
+          # 使用通配符，无论是单文件还是切分后的多个分卷，都会被一网打尽全部上传
+          files: ./${{ env.base_name }}.tar.gz*
           name: "Docker 镜像离线包: ${{ steps.get-image.outputs.image_name }}"
-          body: "此资源由 GitHub Actions 自动构建生成。可以通过下方 Assets 区域直接下载此镜像的 TAR 离线包。"
+          body: |
+            ### 📦 资源下载说明
+            此资源由 GitHub Actions 自动构建生成。
+            
+            ${{ env.IS_SPLIT == 'true' && '⚠️ **注意：此镜像体积过大，已被自动切分为多个分卷文件。** 请下载 Assets 区域中的所有分卷文件（如 .00, .01 等）到同一个文件夹中。' || '✅ **此镜像未触发切分，只需下载单个文件即可。**' }}
+            
+            ### 🚚 导入服务器命令
+            ${{ env.IS_SPLIT == 'true' && format('1. **合并分卷：**\n   `cat {0}.tar.gz.* > {0}.tar.gz`\n2. **导入镜像：**\n   `docker load -i {0}.tar.gz`', env.base_name) || format('直接执行导入：\n`docker load -i {0}.tar.gz`', env.base_name) }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
