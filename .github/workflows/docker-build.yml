@@ -1,1 +1,46 @@
+name: 自动拉取打包Docker镜像
+on:
+  issues:
+    types: [opened]
 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions: # 显式声明权限，防止 GITHUB_TOKEN 权限不足导致无法创建 Release
+      contents: write
+      issues: write
+    steps:
+      - name: 拉取仓库代码
+        uses: actions/checkout@v4
+      
+      - name: 提取用户输入的镜像地址
+        id: get-image
+        run: |
+          # 去除首尾空格，防止因用户输入多余空格导致拉取失败
+          IMAGE_NAME=$(echo "${{ github.event.issue.title }}" | xargs)
+          echo "image_name=$IMAGE_NAME" >> $GITHUB_OUTPUT
+      
+      - name: 拉取镜像并导出tar包
+        run: |
+          docker pull ${{ steps.get-image.outputs.image_name }}
+          # 转换非法字符为标准文件名
+          OUTPUT_NAME=$(echo "${{ steps.get-image.outputs.image_name }}" | tr '/' '_' | tr ':' '-').tar
+          docker save ${{ steps.get-image.outputs.image_name }} -o "$OUTPUT_NAME"
+          # 传递文件名给下一个步骤
+          echo "output_name=$OUTPUT_NAME" >> $GITHUB_ENV
+      
+      - name: 设置版本号
+        id: set-tag
+        run: |
+          # 必须在环境变量或单独步骤中生成日期，不能在 with 参数中直接使用 $(date) 变量语法
+          echo "release_tag=auto-release-$(date +%Y%m%d%H%M%S)" >> $GITHUB_OUTPUT
+
+      - name: 上传镜像到Release生成下载链接
+        uses: softprops/action-gh-release@v2 # 升级至稳定大版本 v2
+        with:
+          tag_name: ${{ steps.set-tag.outputs.release_tag }}
+          files: ./${{ env.output_name }}
+          name: "Docker 镜像离线包: ${{ steps.get-image.outputs.image_name }}"
+          body: "此资源由 GitHub Actions 自动构建生成。可以通过下方 Assets 区域直接下载此镜像的 TAR 离线包。"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
