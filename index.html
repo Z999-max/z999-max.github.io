@@ -154,7 +154,7 @@
         
         if (imageName === "") {
             // 修复斜杠问题
-            submitBtn.href = `https://github.com/{GITHUB_USER}/${GITHUB_REPO}/issues/new`;
+            submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new`;
             return;
         }
 
@@ -164,7 +164,7 @@
         const encodedBody = encodeURIComponent(bodyText);
         
         // 🎯 修复重点：确保 com/ 带有斜杠，且变量正常解析
-        submitBtn.href = `https://github.com/{GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${encodedTitle}&body=${encodedBody}`;
+        submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${encodedTitle}&body=${encodedBody}`;
     }
 
     // 监听输入框变化，实时更新跳转链接
