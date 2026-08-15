@@ -1,4 +1,4 @@
-name: 自动拉取打包Docker镜像
+name: 自动编译/拉取打包Docker镜像
 on:
   issues:
     types: [opened]
@@ -10,42 +10,93 @@ jobs:
       contents: write
       issues: write
     steps:
-      - name: 拉取仓库代码
+      - name: 拉取本仓库代码
         uses: actions/checkout@v4
       
-      - name: 提取用户输入的镜像地址
-        id: get-image
+      - name: 分析用户输入并处理
+        id: parse-input
         run: |
-          IMAGE_NAME=$(echo "${{ github.event.issue.title }}" | xargs)
-          echo "image_name=$IMAGE_NAME" >> $GITHUB_OUTPUT
-      
-      - name: 拉取镜像并打包压缩 (智能切分突破2GB)
-        run: |
-          docker pull ${{ steps.get-image.outputs.image_name }}
+          RAW_INPUT=$(echo "${{ github.event.issue.title }}" | xargs)
+          echo "原始输入: $RAW_INPUT"
           
-          # 1. 转换生成基础文件名
-          BASE_NAME=$(echo "${{ steps.get-image.outputs.image_name }}" | tr '/' '_' | tr ':' '-')
+          # 判断用户输入的是不是 GitHub 项目地址
+          if [[ "$RAW_INPUT" =~ "github.com" ]]; then
+            echo "检测到 GitHub 项目地址，启动现场克隆编译模式..."
+            echo "MODE=compile" >> $GITHUB_ENV
+            echo "TARGET_URL=$RAW_INPUT" >> $GITHUB_ENV
+            
+            # 从网址中提取项目名字作为镜像名
+            # 例如从 https://github.com 提取出 new-api
+            PROJECT_NAME=$(echo "$RAW_INPUT" | sed 's/.*\///')
+            echo "image_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+          else
+            echo "检测到普通 Docker 镜像地址，启动直接拉取模式..."
+            echo "MODE=pull" >> $GITHUB_ENV
+            echo "image_name=$RAW_INPUT" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 【编译模式】克隆目标项目源码
+        if: env.MODE == 'compile'
+        run: |
+          echo "正在克隆远程项目: ${{ env.TARGET_URL }} ..."
+          git clone ${{ env.TARGET_URL }} target-project
+          
+      - name: 【编译模式】执行本地 Docker Build 现场编译
+        if: env.MODE == 'compile'
+        run: |
+          cd target-project
+          
+          # 智能判断：优先看有没有 docker-compose.yml 且里面有包含 build 命令
+          if [ -f "docker-compose.yml" ] && grep -q "build:" docker-compose.yml; then
+            echo "发现 docker-compose.yml 且包含构建声明，正在使用 docker compose 编译..."
+            docker compose build
+            
+            # 获取编译出来的镜像名（动态拿，或者直接将当前目录强制编译为一个特定标签）
+            # 为了稳妥，我们直接给它单独 build 一个带标签的镜像
+            echo "为确保名字可控，同步执行标准 docker build..."
+            docker build -t ${{ steps.parse-input.outputs.image_name }}:latest .
+          
+          # 其次看有没有 Dockerfile
+          elif [ -f "Dockerfile" ]; then
+            echo "发现 Dockerfile，正在执行标准 docker build 编译..."
+            docker build -t ${{ steps.parse-input.outputs.image_name }}:latest .
+          else
+            echo "❌ 错误：该项目中既没有 Dockerfile 也没有可构建的 docker-compose.yml！"
+            exit 1
+          fi
+
+      - name: 【拉取模式】直接拉取现成镜像
+        if: env.MODE == 'pull'
+        run: |
+          echo "正在从远程仓库拉取镜像: ${{ steps.parse-input.outputs.image_name }} ..."
+          docker pull ${{ steps.parse-input.outputs.image_name }}
+          
+      - name: 统一进行分卷打包与极致压缩 (突破2GB限制)
+        run: |
+          # 转换非法字符生成基础文件名
+          BASE_NAME=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '/' '_' | tr ':' '-')
           FULL_FILE="${BASE_NAME}.tar.gz"
           
-          # 2. 导出并进行 gzip 压缩
-          docker save ${{ steps.get-image.outputs.image_name }} | gzip > "$FULL_FILE"
+          echo "正在将镜像 ${{ steps.parse-input.outputs.image_name }} 导出并压缩为 $FULL_FILE ..."
+          # 如果是编译出来的，由于上面打过标签，它的镜像名就是基础名字
+          if [ "${{ env.MODE }}" = "compile" ]; then
+            docker save ${{ steps.parse-input.outputs.image_name }}:latest | gzip > "$FULL_FILE"
+          else
+            docker save ${{ steps.parse-input.outputs.image_name }} | gzip > "$FULL_FILE"
+          fi
           
-          # 3. 检查文件大小，如果大于 1.5GB (1500M) 则进行切分
+          # 检查文件大小并决定是否切分
           FILE_SIZE_MB=$(du -m "$FULL_FILE" | cut -f1)
           if [ "$FILE_SIZE_MB" -gt 1500 ]; then
             echo "⚠️ 文件体积为 ${FILE_SIZE_MB}MB，超过安全阈值，启动分卷切分..."
-            # 切分成每个最大 1500M 的文件，后缀为 .00, .01, .02 ...
             split -b 1500M -d --numeric-suffixes=00 "$FULL_FILE" "${FULL_FILE}."
-            # 删除原本的超大单文件，防止它被错误上传
             rm "$FULL_FILE"
-            # 标记为切分模式
             echo "IS_SPLIT=true" >> $GITHUB_ENV
           else
             echo "✅ 文件体积为 ${FILE_SIZE_MB}MB，无需切分。"
             echo "IS_SPLIT=false" >> $GITHUB_ENV
           fi
           
-          # 4. 将基础名字传递给下一步
           echo "base_name=$BASE_NAME" >> $GITHUB_ENV
       
       - name: 设置版本号
@@ -57,16 +108,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.set-tag.outputs.release_tag }}
-          # 使用通配符，无论是单文件还是切分后的多个分卷，都会被一网打尽全部上传
           files: ./${{ env.base_name }}.tar.gz*
-          name: "Docker 镜像离线包: ${{ steps.get-image.outputs.image_name }}"
+          name: "Docker 镜像构建包: ${{ steps.parse-input.outputs.image_name }}"
           body: |
             ### 📦 资源下载说明
             此资源由 GitHub Actions 自动构建生成。
             
-            ${{ env.IS_SPLIT == 'true' && '⚠️ **注意：此镜像体积过大，已被自动切分为多个分卷文件。** 请下载 Assets 区域中的所有分卷文件（如 .00, .01 等）到同一个文件夹中。' || '✅ **此镜像未触发切分，只需下载单个文件即可。**' }}
+            - **构建模式**: ${{ env.MODE == 'compile' && '🛠️ 源码现场现场编译构建' || '🚚 远程现成镜像拉取' }}
+            - **目标源**: ${{ env.MODE == 'compile' && env.TARGET_URL || steps.parse-input.outputs.image_name }}
+            
+            ${{ env.IS_SPLIT == 'true' && '⚠️ **注意：此镜像体积过大，已被自动切分为多个分卷文件。** 请下载所有分卷后合并。' || '✅ **此镜像未触发切分，只需下载单个文件即可。**' }}
             
             ### 🚚 导入服务器命令
-            ${{ env.IS_SPLIT == 'true' && format('1. **合并分卷：**\n   `cat {0}.tar.gz.* > {0}.tar.gz`\n2. **导入镜像：**\n   `docker load -i {0}.tar.gz`', env.base_name) || format('直接执行导入：\n`docker load -i {0}.tar.gz`', env.base_name) }}
+            ```bash
+            \${{ env.IS_SPLIT == 'true' && format('cat {0}.tar.gz.* > {0}.tar.gz\ndocker load -i {0}.tar.gz', env.base_name) || format('docker load -i {0}.tar.gz', env.base_name) }}
+            ```
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
