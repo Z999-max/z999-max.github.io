@@ -149,23 +149,22 @@
     const submitBtn = document.getElementById('submitBtn');
 
     // 动态生成 GitHub Issue 链接
-    function updateLink() {
-        const imageName = imageInput.value.trim();
-        
-        if (imageName === "") {
-            // 修复斜杠问题
-            submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new`;
-            return;
-        }
-
-        // 进行安全 URL 编码
-        const encodedTitle = encodeURIComponent(imageName);
-        const bodyText = `此 Issue 由网页端下载器自动生成。\n目标镜像: ${imageName}\n请勿修改标题，直接提交即可。`;
-        const encodedBody = encodeURIComponent(bodyText);
-        
-        // 🎯 修复重点：确保 com/ 带有斜杠，且变量正常解析
-        submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${encodedTitle}&body=${encodedBody}`;
+   function updateLink() {
+    const imageName = imageInput.value.trim();
+    
+    if (imageName === "") {
+        submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new`;
+        return;
     }
+
+    // 🔥 保持最纯净的传递，不进行任何拦截转换，只进行 URL 安全编码
+    const encodedTitle = encodeURIComponent(imageName);
+    const bodyText = `此 Issue 由网页端下载器自动生成。\n目标地址/镜像: ${imageName}\n系统将自动分析是拉取镜像还是基于源码 Dockerfile 进行云端现场编译。`;
+    const encodedBody = encodeURIComponent(bodyText);
+    
+    submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${encodedTitle}&body=${encodedBody}`;
+}
+
 
     // 监听输入框变化，实时更新跳转链接
     imageInput.addEventListener('input', updateLink);
