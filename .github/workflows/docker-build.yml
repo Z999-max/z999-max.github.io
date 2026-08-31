@@ -11,7 +11,7 @@ jobs:
       issues: write
     steps:
       - name: 拉取本仓库代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       
       - name: 分析用户输入并处理
         id: parse-input
@@ -26,7 +26,6 @@ jobs:
             echo "TARGET_URL=$RAW_INPUT" >> $GITHUB_ENV
             
             # 从网址中提取项目名字作为镜像名
-            # 例如从 https://github.com 提取出 new-api
             PROJECT_NAME=$(echo "$RAW_INPUT" | sed 's/.*\///')
             echo "image_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
           else
@@ -46,26 +45,26 @@ jobs:
         run: |
           cd target-project
           
-          # 智能判断：优先看有没有 docker-compose.yml 且里面有包含 build 命令
-          if [ -f "docker-compose.yml" ] && grep -q "build:" docker-compose.yml; then
-            echo "发现 docker-compose.yml 且包含构建声明，正在使用 docker compose 编译..."
-            docker compose build
-            
-            # 获取编译出来的镜像名（动态拿，或者直接将当前目录强制编译为一个特定标签）
-            # 为了稳妥，我们直接给它单独 build 一个带标签的镜像
-            echo "为确保名字可控，同步执行标准 docker build..."
-            docker build -t ${{ steps.parse-input.outputs.image_name }}:latest .
+          # 强制将镜像名转换为全小写，避免大写字母引发 Docker 命名非法报错导致 exit 1
+          IMAGE_NAME_LOWER=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '[:upper:]' '[:lower:]')
+          echo "IMAGE_NAME_LOWER=$IMAGE_NAME_LOWER" >> $GITHUB_ENV
           
-          # 其次看有没有 Dockerfile
-          elif [ -f "Dockerfile" ]; then
-            echo "发现 Dockerfile，正在执行标准 docker build 编译..."
-            docker build -t ${{ steps.parse-input.outputs.image_name }}:latest .
+          # 智能判断优先级翻转：优先使用项目的标准 Dockerfile 构建
+          if [ -f "Dockerfile" ]; then
+            echo "✅ 发现标准 Dockerfile，正在执行安全编译..."
+            docker build -t ${IMAGE_NAME_LOWER}:latest .
+          
+          # 如果没有标准 Dockerfile 只有 docker-compose
+          elif [ -f "docker-compose.yml" ] && grep -q "build:" docker-compose.yml; then
+            echo "⚠️ 未发现独立 Dockerfile，尝试通过 docker compose 解析构建..."
+            docker compose build
+            docker build -t ${IMAGE_NAME_LOWER}:latest .
           else
             echo "❌ 错误：该项目中既没有 Dockerfile 也没有可构建的 docker-compose.yml！"
             exit 1
           fi
 
-      - name: 【拉取模式】直接拉取现成镜像
+      - name: 【拉取模式】直接拉取现现成镜像
         if: env.MODE == 'pull'
         run: |
           echo "正在从远程仓库拉取镜像: ${{ steps.parse-input.outputs.image_name }} ..."
@@ -77,10 +76,10 @@ jobs:
           BASE_NAME=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '/' '_' | tr ':' '-')
           FULL_FILE="${BASE_NAME}.tar.gz"
           
-          echo "正在将镜像 ${{ steps.parse-input.outputs.image_name }} 导出并压缩为 $FULL_FILE ..."
-          # 如果是编译出来的，由于上面打过标签，它的镜像名就是基础名字
+          echo "正在将镜像导出并压缩为 $FULL_FILE ..."
+          # 如果是编译出来的，使用全小写的镜像名进行保存
           if [ "${{ env.MODE }}" = "compile" ]; then
-            docker save ${{ steps.parse-input.outputs.image_name }}:latest | gzip > "$FULL_FILE"
+            docker save ${{ env.IMAGE_NAME_LOWER }}:latest | gzip > "$FULL_FILE"
           else
             docker save ${{ steps.parse-input.outputs.image_name }} | gzip > "$FULL_FILE"
           fi
