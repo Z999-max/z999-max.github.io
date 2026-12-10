@@ -30,7 +30,37 @@ jobs:
             CLEAN_NAME=$(basename "${RAW_INPUT%%\?*}" | sed -E 's/\.(zip|tar\.gz|tgz)$//i' | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
 
-          # 2. 判断是否为仓库 files/ 目录下的本地压缩包 (例如输入 files/app.zip 或 app.zip)
+          # 2. 新增：智能识别 GitHub Release 页面链接 (例如 https://github.com)
+          elif [[ "$RAW_INPUT" =~ ^https?://github\.com/([^/]+)/([^/]+)/releases/tag/([^/?#]+) ]]; then
+            OWNER="${BASH_REMATCH[1]}"
+            REPO="${BASH_REMATCH[2]}"
+            TAG="${BASH_REMATCH[3]}"
+            CONVERTED_URL="https://github.com{OWNER}/${REPO}/archive/refs/tags/${TAG}.zip"
+            
+            echo "检测到 GitHub Release 页面链接，已自动转换为官方 Tag 源码压缩包直链: $CONVERTED_URL"
+            echo "MODE=archive" >> $GITHUB_ENV
+            echo "ARCHIVE_TYPE=remote" >> $GITHUB_ENV
+            echo "TARGET_URL=$CONVERTED_URL" >> $GITHUB_ENV
+            
+            CLEAN_NAME=$(echo "${REPO}-${TAG}" | sed 's/[^a-zA-Z0-9._-]/-/g')
+            echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
+
+          # 3. 新增：智能识别 GitHub 特定分支/标签浏览页链接 (例如 https://github.com)
+          elif [[ "$RAW_INPUT" =~ ^https?://github\.com/([^/]+)/([^/]+)/tree/([^?#]+) ]]; then
+            OWNER="${BASH_REMATCH[1]}"
+            REPO="${BASH_REMATCH[2]}"
+            BRANCH="${BASH_REMATCH[3]%/}"
+            REPO_URL="https://github.com{OWNER}/${REPO}.git"
+            
+            echo "检测到 GitHub 指定分支链接，启动定向克隆编译模式 (分支: $BRANCH)..."
+            echo "MODE=compile" >> $GITHUB_ENV
+            echo "TARGET_URL=$REPO_URL" >> $GITHUB_ENV
+            echo "TARGET_BRANCH=$BRANCH" >> $GITHUB_ENV
+            
+            CLEAN_NAME=$(echo "${REPO}-${BRANCH}" | sed 's/[^a-zA-Z0-9._-]/-/g')
+            echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
+
+          # 4. 判断是否为仓库 files/ 目录下的本地压缩包 (例如输入 files/app.zip 或 app.zip)
           elif [[ -f "$RAW_INPUT" ]] || [[ -f "files/$RAW_INPUT" ]]; then
             echo "检测到仓库本地压缩包，启动本地解压编译模式..."
             echo "MODE=archive" >> $GITHUB_ENV
@@ -44,7 +74,7 @@ jobs:
             CLEAN_NAME=$(basename "$RAW_INPUT" | sed -E 's/\.(zip|tar\.gz|tgz)$//i' | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
 
-          # 3. 判断用户输入的是不是 GitHub 项目地址
+          # 5. 判断用户输入的是不是标准 GitHub 项目仓库地址
           elif [[ "$RAW_INPUT" =~ "github.com" ]]; then
             echo "检测到 GitHub 项目地址，启动现场克隆编译模式..."
             echo "MODE=compile" >> $GITHUB_ENV
@@ -54,7 +84,7 @@ jobs:
             PROJECT_NAME=$(basename "${RAW_INPUT%.git}")
             echo "image_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
 
-          # 4. 默认走普通 Docker 镜像直接拉取模式
+          # 6. 默认走普通 Docker 镜像直接拉取模式
           else
             echo "检测到普通 Docker 镜像地址，启动直接拉取模式..."
             echo "MODE=pull" >> $GITHUB_ENV
@@ -65,8 +95,13 @@ jobs:
         if: env.MODE == 'compile' || env.MODE == 'archive'
         run: |
           if [ "${{ env.MODE }}" = "compile" ]; then
-            echo "正在克隆远程项目: ${{ env.TARGET_URL }} ..."
-            git clone "${{ env.TARGET_URL }}" target-project
+            if [ -n "${{ env.TARGET_BRANCH }}" ]; then
+              echo "正在克隆远程项目: ${{ env.TARGET_URL }} (指定分支: ${{ env.TARGET_BRANCH }}) ..."
+              git clone --depth 1 --branch "${{ env.TARGET_BRANCH }}" "${{ env.TARGET_URL }}" target-project
+            else
+              echo "正在克隆远程项目: ${{ env.TARGET_URL }} ..."
+              git clone "${{ env.TARGET_URL }}" target-project
+            fi
           
           elif [ "${{ env.MODE }}" = "archive" ]; then
             mkdir -p archive-tmp/extracted target-project
@@ -82,8 +117,16 @@ jobs:
               ORIG_NAME="${{ env.LOCAL_PATH }}"
             fi
 
+            # 新增：安全校验下载到的文件是否为真实压缩包，防止网页 HTML 混入
+            FILE_TYPE=$(file -b "$PKG_FILE")
+            echo "文件真实类型检测: $FILE_TYPE"
+            if ! echo "$FILE_TYPE" | grep -qiE "Zip archive|gzip compressed|POSIX tar archive"; then
+              echo "❌ 错误：获取的文件不是有效的压缩包（可能是失效链接或网页 HTML），已终止！"
+              exit 1
+            fi
+
             echo "正在解压压缩包..."
-            if [[ "${ORIG_NAME%%\?*}" =~ \.zip$ ]]; then
+            if echo "$FILE_TYPE" | grep -qi "Zip archive"; then
               unzip -q "$PKG_FILE" -d archive-tmp/extracted
             else
               tar -xzf "$PKG_FILE" -C archive-tmp/extracted
@@ -184,7 +227,6 @@ jobs:
             
             ### 🚚 导入服务器命令
             ```bash
-            \${{ env.IS_SPLIT == 'true' && format('cat {0}.tar.gz.* > {0}.tar.gz\ndocker load -i {0}.tar.gz', env.base_name) || format('docker load -i {0}.tar.gz', env.base_name) }}
+            ${{ env.IS_SPLIT == 'true' && format('cat {0}.tar.gz.* > {0}.tar.gz\ndocker load -i {0}.tar.gz', env.base_name) || format('docker load -i {0}.tar.gz', env.base_name) }}
             ```
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
