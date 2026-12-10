@@ -11,7 +11,7 @@ jobs:
       issues: write
     steps:
       - name: 拉取本仓库代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       
       - name: 分析用户输入并处理
         id: parse-input
@@ -243,11 +243,10 @@ jobs:
           } > release_body.md
 
       - name: 上传镜像到Release生成下载链接
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.set-tag.outputs.release_tag }}
-          files: ./${{ env.base_name }}.tar.gz*
-          name: "Docker 镜像构建包: ${{ steps.parse-input.outputs.image_name }}"
-          body_path: release_body.md
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.set-tag.outputs.release_tag }}" \
+            ./${{ env.base_name }}.tar.gz* \
+            --title "Docker 镜像构建包: ${{ steps.parse-input.outputs.image_name }}" \
+            --notes-file release_body.md
