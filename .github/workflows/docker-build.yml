@@ -206,20 +206,23 @@ jobs:
           
           echo "base_name=$BASE_NAME" >> $GITHUB_ENV
 
-          # 生成 Release 正文文件 release_body.md（彻底避免 YAML 多行缩进问题）
+          # 使用纯 ASCII 转义生成反引号，彻底杜绝网页解析截断
+          BT=$(printf '\140')
+          CB="${BT}${BT}${BT}"
+
           {
             echo "### 📦 资源下载说明"
             echo "此资源由 GitHub Actions 自动构建生成。"
             echo ""
             echo "- **构建模式**: ${MODE_TEXT}"
-            echo "- **目标源**: \`${SOURCE_TEXT}\`"
-            echo "- **打包体积**: 约 \`${FILE_SIZE_MB} MB\`"
+            echo "- **目标源**: ${BT}${SOURCE_TEXT}${BT}"
+            echo "- **打包体积**: 约 ${BT}${FILE_SIZE_MB} MB${BT}"
             echo ""
             echo "${SPLIT_NOTICE}"
             echo ""
             echo "### 🚀 远程 Linux 服务器一键下载并导入命令"
             echo "直接在你的 Linux 服务器终端复制粘贴以下命令即可自动完成下载、合并与导入："
-            echo '```bash'
+            echo "${CB}bash"
             for f in ${BASE_NAME}.tar.gz*; do
               echo "curl -fLO \"${DOWNLOAD_PREFIX}/${f}\""
             done
@@ -228,6 +231,5 @@ jobs:
               echo "rm -f ${BASE_NAME}.tar.gz.*"
             fi
             echo "docker load -i ${BASE_NAME}.tar.gz"
-            echo '```'
+            echo "${CB}"
             echo ""
-            echo "### 🚚 手动下载后的本地导入命令"
