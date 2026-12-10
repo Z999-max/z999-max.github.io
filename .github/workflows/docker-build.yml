@@ -80,7 +80,6 @@ jobs:
             echo "MODE=compile" >> $GITHUB_ENV
             echo "TARGET_URL=$RAW_INPUT" >> $GITHUB_ENV
             
-            # 去除末尾可能存在的斜杠和 .git 后缀，提取干净的项目名
             CLEAN_URL="${RAW_INPUT%/}"
             PROJECT_NAME=$(basename "${CLEAN_URL%.git}" | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
@@ -116,7 +115,6 @@ jobs:
               PKG_FILE="${{ env.LOCAL_PATH }}"
             fi
 
-            # 安全校验下载到的文件是否为真实压缩包，防止网页 HTML 混入
             FILE_TYPE=$(file -b "$PKG_FILE")
             echo "文件真实类型检测: $FILE_TYPE"
             if ! echo "$FILE_TYPE" | grep -qiE "Zip archive|gzip compressed|POSIX tar archive"; then
@@ -131,7 +129,6 @@ jobs:
               tar -xzf "$PKG_FILE" -C archive-tmp/extracted
             fi
 
-            # 智能剥离单层嵌套根目录（防止解压后多套一层文件夹导致找不到 Dockerfile）
             cd archive-tmp/extracted
             ITEM_COUNT=$(ls -1A | wc -l)
             FIRST_ITEM=$(ls -1A | head -n 1)
@@ -150,16 +147,12 @@ jobs:
         run: |
           cd target-project
           
-          # 强制将镜像名转换为全小写，避免大写字母引发 Docker 命名非法报错导致 exit 1
           IMAGE_NAME_LOWER=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '[:upper:]' '[:lower:]')
           echo "IMAGE_NAME_LOWER=$IMAGE_NAME_LOWER" >> $GITHUB_ENV
           
-          # 智能判断优先级：优先使用项目的标准 Dockerfile 构建
           if [ -f "Dockerfile" ]; then
             echo "✅ 发现标准 Dockerfile，正在执行安全编译..."
             docker build -t ${IMAGE_NAME_LOWER}:latest .
-          
-          # 如果没有标准 Dockerfile 只有 docker-compose
           elif [ -f "docker-compose.yml" ] && grep -q "build:" docker-compose.yml; then
             echo "⚠️ 未发现独立 Dockerfile，尝试通过 docker compose 解析构建..."
             docker compose build
@@ -176,14 +169,19 @@ jobs:
           echo "正在从远程仓库拉取镜像: ${{ steps.parse-input.outputs.image_name }} ..."
           docker pull ${{ steps.parse-input.outputs.image_name }}
           
-      - name: 统一进行分卷打包与极致压缩 (突破2GB限制)
+      - name: 设置版本号
+        id: set-tag
         run: |
-          # 转换非法字符生成基础文件名
+          echo "release_tag=auto-release-$(date +%Y%m%d%H%M%S)" >> $GITHUB_OUTPUT
+
+      - name: 统一进行分卷打包与极致压缩，并生成一键导入命令
+        run: |
           BASE_NAME=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '/' '_' | tr ':' '-')
           FULL_FILE="${BASE_NAME}.tar.gz"
+          RELEASE_TAG="${{ steps.set-tag.outputs.release_tag }}"
+          DOWNLOAD_PREFIX="${{ github.server_url }}/${{ github.repository }}/releases/download/${RELEASE_TAG}"
           
           echo "正在将镜像导出并压缩为 $FULL_FILE ..."
-          # 如果是编译出来的（包含仓库编译和压缩包编译），使用全小写的镜像名进行保存
           if [ "${{ env.MODE }}" = "compile" ] || [ "${{ env.MODE }}" = "archive" ]; then
             docker save ${{ env.IMAGE_NAME_LOWER }}:latest | gzip > "$FULL_FILE"
           else
@@ -203,11 +201,21 @@ jobs:
           fi
           
           echo "base_name=$BASE_NAME" >> $GITHUB_ENV
-      
-      - name: 设置版本号
-        id: set-tag
-        run: |
-          echo "release_tag=auto-release-$(date +%Y%m%d%H%M%S)" >> $GITHUB_OUTPUT
+          echo "file_size_mb=$FILE_SIZE_MB" >> $GITHUB_ENV
+
+          # 动态生成服务器一键下载与导入命令
+          {
+            echo "DEPLOY_CMD<<EOF"
+            for f in ${BASE_NAME}.tar.gz*; do
+              echo "curl -fLO \"${DOWNLOAD_PREFIX}/${f}\""
+            done
+            if [ "$FILE_SIZE_MB" -gt 1500 ]; then
+              echo "cat ${BASE_NAME}.tar.gz.* > ${BASE_NAME}.tar.gz"
+              echo "rm -f ${BASE_NAME}.tar.gz.*"
+            fi
+            echo "docker load -i ${BASE_NAME}.tar.gz"
+            echo "EOF"
+          } >> $GITHUB_ENV
 
       - name: 上传镜像到Release生成下载链接
         uses: softprops/action-gh-release@v2
@@ -221,9 +229,5 @@ jobs:
             
             - **构建模式**: ${{ env.MODE == 'compile' && '🛠️ 远程Git源码克隆编译' || (env.MODE == 'archive' && '🗜️ 源码压缩包解压编译' || '🚚 远程现成镜像拉取') }}
             - **目标源**: ${{ env.MODE == 'pull' && steps.parse-input.outputs.image_name || (env.ARCHIVE_TYPE == 'local' && env.LOCAL_PATH || env.TARGET_URL) }}
+            - **打包体积**: 约 `${{ env.file_size_mb }} MB`
             
-            ${{ env.IS_SPLIT == 'true' && '⚠️ **注意：此镜像体积过大，已被自动切分为多个分卷文件。** 请下载所有分卷后合并。' || '✅ **此镜像未触发切分，只需下载单个文件即可。**' }}
-            
-            ### 🚚 导入服务器命令
-            ```bash
-            \${{ env.IS_SPLIT == 'true' && format('cat {0}.tar.gz.* > {0}.tar.gz\ndocker load -i {0}.tar.gz', env.base_name) || format('docker load -i {0}.tar.gz', env.base_name) }}
