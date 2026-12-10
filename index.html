@@ -1,187 +1,313 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Docker 镜像离线包自动生成器</title>
-    <style>
-        :root {
-            --primary: #24292e;
-            --primary-hover: #1f2327;
-            --accent: #0969da;
-            --bg: #f6f8fa;
-            --card-bg: #ffffff;
-            --text: #24292f;
-            --border: #d0d7de;
-        }
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docker 镜像自动打包台</title>
+  <style>
+    :root {
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --subtext: #64748b;
+      --border: #e2e8f0;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 40px 16px;
+      margin: 0;
+      box-sizing: border-box;
+    }
+    .container {
+      background: var(--card);
+      max-width: 620px;
+      width: 100%;
+      padding: 32px;
+      border-radius: 16px;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
+      border: 1px solid var(--border);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 1.45rem;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .quick-links {
+      display: flex;
+      gap: 10px;
+    }
+    .quick-links a {
+      font-size: 0.85rem;
+      color: var(--primary);
+      text-decoration: none;
+      background: #eff6ff;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-weight: 500;
+      transition: background 0.2s;
+    }
+    .quick-links a:hover {
+      background: #dbeafe;
+    }
+    p.subtitle {
+      color: var(--subtext);
+      font-size: 0.9rem;
+      margin-top: 4px;
+      margin-bottom: 24px;
+    }
+    .input-group {
+      margin-bottom: 16px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.9rem;
+      margin-bottom: 8px;
+    }
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.95rem;
+      box-sizing: border-box;
+      transition: border-color 0.2s;
+    }
+    input:focus {
+      outline: none;
+      border-color: var(--primary);
+    }
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 10px;
+      min-height: 28px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+    .badge-wait { background: #f1f5f9; color: #64748b; }
+    .badge-archive { background: #fef3c7; color: #b45309; }
+    .badge-git { background: #dcfce7; color: #15803d; }
+    .badge-pull { background: #e0e7ff; color: #4338ca; }
 
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-            background-color: var(--bg);
-            color: var(--text);
-            margin: 0;
-            padding: 40px 20px;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            box-sizing: border-box;
-        }
+    .btn-submit {
+      width: 100%;
+      padding: 13px;
+      margin-top: 18px;
+      background: var(--primary);
+      color: white;
+      border: none;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s, transform 0.1s;
+    }
+    .btn-submit:hover { background: var(--primary-hover); }
+    .btn-submit:active { transform: scale(0.99); }
 
-        .container {
-            background: var(--card-bg);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 32px;
-            max-width: 500px;
-            width: 100%;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
-        }
-
-        h2 {
-            margin-top: 0;
-            font-size: 24px;
-            font-weight: 600;
-            color: var(--primary);
-            border-bottom: 1px solid var(--border);
-            padding-bottom: 12px;
-        }
-
-        p {
-            font-size: 14px;
-            color: #57606a;
-            line-height: 1.5;
-        }
-
-        .form-group {
-            margin-top: 24px;
-        }
-
-        label {
-            display: block;
-            font-weight: 600;
-            font-size: 14px;
-            margin-bottom: 8px;
-        }
-
-        input[type="text"] {
-            width: 100%;
-            padding: 8px 12px;
-            font-size: 14px;
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            box-sizing: border-box;
-            background-color: #fafafa;
-            transition: border-color 0.2s;
-        }
-
-        input[type="text"]:focus {
-            outline: none;
-            border-color: var(--accent);
-            background-color: #fff;
-            box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.15);
-        }
-
-        .btn {
-            display: block;
-            width: 100%;
-            padding: 12px;
-            background-color: var(--accent);
-            color: #fff;
-            border: 1px solid rgba(27, 31, 36, 0.15);
-            border-radius: 6px;
-            font-size: 14px;
-            font-weight: 600;
-            cursor: pointer;
-            text-align: center;
-            margin-top: 20px;
-            box-sizing: border-box;
-            text-decoration: none;
-        }
-
-        .btn:hover {
-            background-color: #0c61c9;
-        }
-
-        .tips {
-            margin-top: 20px;
-            background-color: #ddf4ff;
-            border: 1px solid rgba(84, 174, 255, 0.4);
-            padding: 12px;
-            border-radius: 6px;
-            font-size: 13px;
-            color: #0969da;
-        }
-
-        .tips code {
-            background: rgba(255,255,255,0.7);
-            padding: 2px 4px;
-            border-radius: 3px;
-            font-family: monospace;
-        }
-    </style>
-</head>
-<body>
-
-<div class="container">
-    <h2>自动编译/拉取打包Docker镜像</h2>
-    <p>输入Docker 镜像完整名称与标签，系统将通过 GitHub Actions 自动拉取、打包并生成下载链接。或者提供有自动构建镜像dockerfile脚本的项目也可自动构建打包镜像</p>
-    
-    <div class="form-group">
-        <label for="imageInput">Docker 镜像名称 / 地址</label>
-        <input type="text" id="imageInput" placeholder="例如: nginx:alpine 或 mysql:8.0" autocomplete="off">
-    </div>
-
-    <a href="#" id="submitBtn" class="btn" target="_blank">提交下载请求</a>
-
-    <div class="tips">
-        💡 <strong>使用提示：</strong><br>
-        点击按钮后会跳转到 GitHub Issue 页面，直接点击 <strong>"Submit new issue"</strong> 即可触发自动化打包。构建完成后，请前往仓库的 <strong>Releases</strong> 页面下载。
-    </div>
-</div>
-
-<script>
-    // 🚀 已为你配置好你真实的 GitHub 用户名和仓库名称
-    const GITHUB_USER = "z999-max";
-    const GITHUB_REPO = "z999-max.github.io";
-
-    const imageInput = document.getElementById('imageInput');
-    const submitBtn = document.getElementById('submitBtn');
-
-    // 动态生成 GitHub Issue 链接
-   function updateLink() {
-    const imageName = imageInput.value.trim();
-    
-    if (imageName === "") {
-        submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new`;
-        return;
+    .history-box {
+      margin-top: 24px;
+      display: none;
+    }
+    .history-title {
+      font-size: 0.85rem;
+      color: var(--subtext);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .history-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .history-item {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      color: #334155;
+      cursor: pointer;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .history-item:hover {
+      border-color: var(--primary);
+      color: var(--primary);
     }
 
-    // 🔥 保持最纯净的传递，不进行任何拦截转换，只进行 URL 安全编码
-    const encodedTitle = encodeURIComponent(imageName);
-    const bodyText = `此 Issue 由网页端下载器自动生成。\n目标地址/镜像: ${imageName}\n系统将自动分析是拉取镜像还是基于源码 Dockerfile 进行云端现场编译。`;
-    const encodedBody = encodeURIComponent(bodyText);
-    
-    submitBtn.href = `https://github.com/${GITHUB_USER}/${GITHUB_REPO}/issues/new?title=${encodedTitle}&body=${encodedBody}`;
-}
+    .guide {
+      margin-top: 28px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--subtext);
+      line-height: 1.7;
+    }
+    .guide strong { color: var(--text); }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #0f172a;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>🐳 Docker 自动打包台</h1>
+      <div class="quick-links">
+        <a href="https://github.com" target="_blank">⚙️ 构建进度</a>
+        <a href="https://github.com" target="_blank">📦 下载 Release</a>
+      </div>
+    </div>
+    <p class="subtitle">输入源码仓库、压缩包直链、本地压缩包名或镜像名，自动触发打包并切分大文件发布至 Release</p>
 
+    <div class="input-group">
+      <label for="targetInput">目标源码地址 / 压缩包 / 镜像名称</label>
+      <input type="text" id="targetInput" placeholder="例如: https://.../code.zip 或 files/app.tar.gz 或 nginx:latest" autocomplete="off">
+      <div class="status-bar">
+        <span id="modeBadge" class="badge badge-wait">⏳ 等待输入目标...</span>
+      </div>
+    </div>
 
-    // 监听输入框变化，实时更新跳转链接
-    imageInput.addEventListener('input', updateLink);
+    <button id="submitBtn" class="btn-submit">🚀 提交打包任务 (自动创建 Issue)</button>
 
-    // 首次初始化
-    updateLink();
+    <div id="historyBox" class="history-box">
+      <div class="history-title">
+        <span>最近提交记录 (点击快速填入)</span>
+        <span id="clearHistory" style="cursor:pointer; color:#ef4444;">清空</span>
+      </div>
+      <div id="historyList" class="history-list"></div>
+    </div>
 
-    // 点击拦截校验
-    submitBtn.addEventListener('click', function(e) {
-        if (imageInput.value.trim() === "") {
-            e.preventDefault();
-            alert("请先输入需要下载的 Docker 镜像名称！");
-            imageInput.focus();
-        }
+    <div class="guide">
+      <strong>支持的 4 种全自动打包模式：</strong><br>
+      1. <b>远程压缩包</b>：粘贴 <code>.zip</code> / <code>.tar.gz</code> / <code>.tgz</code> 直链，自动下载、解压并构建。<br>
+      2. <b>仓库本地压缩包</b>：将包上传至本仓库 <code>files/</code> 目录，直接输入文件名如 <code>demo.zip</code>。<br>
+      3. <b>GitHub 仓库</b>：粘贴 <code>https://github.com</code>，自动克隆构建。<br>
+      4. <b>现成镜像拉取</b>：输入 <code>mysql:8.0</code> 等镜像名，直接拉取压缩（超 1.5GB 自动分卷）。
+    </div>
+  </div>
+
+  <script>
+    const REPO_URL = 'https://github.com/Z999-max/z999-max.github.io';
+    const input = document.getElementById('targetInput');
+    const badge = document.getElementById('modeBadge');
+    const submitBtn = document.getElementById('submitBtn');
+    const historyBox = document.getElementById('historyBox');
+    const historyList = document.getElementById('historyList');
+    const clearHistory = document.getElementById('clearHistory');
+
+    // 实时识别输入模式，与后端 YAML 逻辑严格对应
+    function detectMode(val) {
+      if (!val) {
+        badge.className = 'badge badge-wait';
+        badge.textContent = '⏳ 等待输入目标...';
+        return;
+      }
+      if (/^https?:\/\/.*\.(zip|tar\.gz|tgz)(\?.*)?$/i.test(val)) {
+        badge.className = 'badge badge-archive';
+        badge.textContent = '🗜️ 远程压缩包模式：自动下载解压并编译';
+      } else if (/\.(zip|tar\.gz|tgz)$/i.test(val) && !/^https?:\/\//i.test(val)) {
+        badge.className = 'badge badge-archive';
+        badge.textContent = '📁 本地压缩包模式：读取仓库 files/ 目录解压编译';
+      } else if (/github\.com/i.test(val)) {
+        badge.className = 'badge badge-git';
+        badge.textContent = '🛠️ 源码仓库模式：克隆 GitHub 仓库并编译';
+      } else {
+        badge.className = 'badge badge-pull';
+        badge.textContent = '🚚 镜像拉取模式：直接拉取并导出压缩包';
+      }
+    }
+
+    input.addEventListener('input', () => detectMode(input.value.trim()));
+
+    // 提交跳转创建 Issue
+    function handleSubmit() {
+      const val = input.value.trim();
+      if (!val) {
+        alert('请先输入源码链接、压缩包名称或 Docker 镜像名！');
+        input.focus();
+        return;
+      }
+      saveHistory(val);
+      const issueTitle = encodeURIComponent(val);
+      const issueBody = encodeURIComponent('由打包控制台自动提交，提交后点击下方 **Create issue** 即可启动云端打包。');
+      window.open(`${REPO_URL}/issues/new?title=${issueTitle}&body=${issueBody}`, '_blank');
+    }
+
+    submitBtn.addEventListener('click', handleSubmit);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') handleSubmit();
     });
-</script>
 
+    // 本地历史记录管理
+    function saveHistory(item) {
+      let list = JSON.parse(localStorage.getItem('docker_pack_history') || '[]');
+      list = [item, ...list.filter(i => i !== item)].slice(0, 6);
+      localStorage.setItem('docker_pack_history', JSON.stringify(list));
+      renderHistory();
+    }
 
+    function renderHistory() {
+      const list = JSON.parse(localStorage.getItem('docker_pack_history') || '[]');
+      if (list.length === 0) {
+        historyBox.style.display = 'none';
+        return;
+      }
+      historyBox.style.display = 'block';
+      historyList.innerHTML = '';
+      list.forEach(item => {
+        const span = document.createElement('span');
+        span.className = 'history-item';
+        span.textContent = item;
+        span.title = item;
+        span.onclick = () => {
+          input.value = item;
+          detectMode(item);
+        };
+        historyList.appendChild(span);
+      });
+    }
+
+    clearHistory.onclick = () => {
+      localStorage.removeItem('docker_pack_history');
+      renderHistory();
+    };
+
+    renderHistory();
+  </script>
 </body>
 </html>
