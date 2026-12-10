@@ -30,7 +30,7 @@ jobs:
             CLEAN_NAME=$(basename "${RAW_INPUT%%\?*}" | sed -E 's/\.(zip|tar\.gz|tgz)$//i' | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
 
-          # 2. 新增：智能识别 GitHub Release 页面链接 (例如 https://github.com)
+          # 2. 智能识别 GitHub Release 页面链接 (例如 .../releases/tag/1.19.1)
           elif [[ "$RAW_INPUT" =~ ^https?://github\.com/([^/]+)/([^/]+)/releases/tag/([^/?#]+) ]]; then
             OWNER="${BASH_REMATCH[1]}"
             REPO="${BASH_REMATCH[2]}"
@@ -45,7 +45,7 @@ jobs:
             CLEAN_NAME=$(echo "${REPO}-${TAG}" | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
 
-          # 3. 新增：智能识别 GitHub 特定分支/标签浏览页链接 (例如 https://github.com)
+          # 3. 智能识别 GitHub 特定分支/标签浏览页链接 (例如 .../tree/dev)
           elif [[ "$RAW_INPUT" =~ ^https?://github\.com/([^/]+)/([^/]+)/tree/([^?#]+) ]]; then
             OWNER="${BASH_REMATCH[1]}"
             REPO="${BASH_REMATCH[2]}"
@@ -110,14 +110,12 @@ jobs:
               echo "正在下载远程压缩包: ${{ env.TARGET_URL }} ..."
               curl -L -f -o archive-tmp/pkg "${{ env.TARGET_URL }}"
               PKG_FILE="archive-tmp/pkg"
-              ORIG_NAME="${{ env.TARGET_URL }}"
             else
               echo "正在读取本地压缩包: ${{ env.LOCAL_PATH }} ..."
               PKG_FILE="${{ env.LOCAL_PATH }}"
-              ORIG_NAME="${{ env.LOCAL_PATH }}"
             fi
 
-            # 新增：安全校验下载到的文件是否为真实压缩包，防止网页 HTML 混入
+            # 安全校验下载到的文件是否为真实压缩包，防止网页 HTML 混入
             FILE_TYPE=$(file -b "$PKG_FILE")
             echo "文件真实类型检测: $FILE_TYPE"
             if ! echo "$FILE_TYPE" | grep -qiE "Zip archive|gzip compressed|POSIX tar archive"; then
@@ -227,6 +225,7 @@ jobs:
             
             ### 🚚 导入服务器命令
             ```bash
-            ${{ env.IS_SPLIT == 'true' && format('cat {0}.tar.gz.* > {0}.tar.gz\ndocker load -i {0}.tar.gz', env.base_name) || format('docker load -i {0}.tar.gz', env.base_name) }}
+            \${{ env.IS_SPLIT == 'true' && format('cat {0}.tar.gz.* > {0}.tar.gz\ndocker load -i {0}.tar.gz', env.base_name) || format('docker load -i {0}.tar.gz', env.base_name) }}
             ```
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
