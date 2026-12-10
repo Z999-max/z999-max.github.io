@@ -35,7 +35,9 @@ jobs:
             OWNER="${BASH_REMATCH[1]}"
             REPO="${BASH_REMATCH[2]}"
             TAG="${BASH_REMATCH[3]}"
-            CONVERTED_URL="https://github.com{OWNER}/${REPO}/archive/refs/tags/${TAG}.zip"
+            GH_HOST="github.com"
+            CONVERTED_URL="https://${GH_HOST}/${OWNER}/${REPO}/archive/refs/tags/${TAG}.zip"
+
             
             echo "检测到 GitHub Release 页面链接，已自动转换为官方 Tag 源码压缩包直链: $CONVERTED_URL"
             echo "MODE=archive" >> $GITHUB_ENV
@@ -50,7 +52,9 @@ jobs:
             OWNER="${BASH_REMATCH[1]}"
             REPO="${BASH_REMATCH[2]}"
             BRANCH="${BASH_REMATCH[3]%/}"
-            REPO_URL="https://github.com{OWNER}/${REPO}.git"
+            GH_HOST="github.com"
+            REPO_URL="https://${GH_HOST}/${OWNER}/${REPO}.git"
+
             
             echo "检测到 GitHub 指定分支链接，启动定向克隆编译模式 (分支: $BRANCH)..."
             echo "MODE=compile" >> $GITHUB_ENV
