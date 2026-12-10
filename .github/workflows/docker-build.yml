@@ -11,7 +11,7 @@ jobs:
       issues: write
     steps:
       - name: 拉取本仓库代码
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
       
       - name: 分析用户输入并处理
         id: parse-input
@@ -19,29 +19,92 @@ jobs:
           RAW_INPUT=$(echo "${{ github.event.issue.title }}" | xargs)
           echo "原始输入: $RAW_INPUT"
           
-          # 判断用户输入的是不是 GitHub 项目地址
-          if [[ "$RAW_INPUT" =~ "github.com" ]]; then
+          # 1. 优先判断是否为压缩包直链 (.zip / .tar.gz / .tgz)
+          if [[ "$RAW_INPUT" =~ ^https?://.*\.(zip|tar\.gz|tgz)(\?.*)?$ ]]; then
+            echo "检测到源码压缩包直链，启动下载解压编译模式..."
+            echo "MODE=archive" >> $GITHUB_ENV
+            echo "ARCHIVE_TYPE=remote" >> $GITHUB_ENV
+            echo "TARGET_URL=$RAW_INPUT" >> $GITHUB_ENV
+            
+            # 去除URL参数、路径以及压缩包后缀，提取干净的项目名
+            CLEAN_NAME=$(basename "${RAW_INPUT%%\?*}" | sed -E 's/\.(zip|tar\.gz|tgz)$//i' | sed 's/[^a-zA-Z0-9._-]/-/g')
+            echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
+
+          # 2. 判断是否为仓库 files/ 目录下的本地压缩包 (例如输入 files/app.zip 或 app.zip)
+          elif [[ -f "$RAW_INPUT" ]] || [[ -f "files/$RAW_INPUT" ]]; then
+            echo "检测到仓库本地压缩包，启动本地解压编译模式..."
+            echo "MODE=archive" >> $GITHUB_ENV
+            echo "ARCHIVE_TYPE=local" >> $GITHUB_ENV
+            if [[ -f "$RAW_INPUT" ]]; then
+              echo "LOCAL_PATH=$RAW_INPUT" >> $GITHUB_ENV
+            else
+              echo "LOCAL_PATH=files/$RAW_INPUT" >> $GITHUB_ENV
+            fi
+            
+            CLEAN_NAME=$(basename "$RAW_INPUT" | sed -E 's/\.(zip|tar\.gz|tgz)$//i' | sed 's/[^a-zA-Z0-9._-]/-/g')
+            echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
+
+          # 3. 判断用户输入的是不是 GitHub 项目地址
+          elif [[ "$RAW_INPUT" =~ "github.com" ]]; then
             echo "检测到 GitHub 项目地址，启动现场克隆编译模式..."
             echo "MODE=compile" >> $GITHUB_ENV
             echo "TARGET_URL=$RAW_INPUT" >> $GITHUB_ENV
             
-            # 从网址中提取项目名字作为镜像名
-            PROJECT_NAME=$(echo "$RAW_INPUT" | sed 's/.*\///')
+            # 从网址中提取项目名字作为镜像名（顺便去除可能存在的 .git 后缀）
+            PROJECT_NAME=$(basename "${RAW_INPUT%.git}")
             echo "image_name=$PROJECT_NAME" >> $GITHUB_OUTPUT
+
+          # 4. 默认走普通 Docker 镜像直接拉取模式
           else
             echo "检测到普通 Docker 镜像地址，启动直接拉取模式..."
             echo "MODE=pull" >> $GITHUB_ENV
             echo "image_name=$RAW_INPUT" >> $GITHUB_OUTPUT
           fi
 
-      - name: 【编译模式】克隆目标项目源码
-        if: env.MODE == 'compile'
+      - name: 【源码模式】克隆仓库或解压压缩包
+        if: env.MODE == 'compile' || env.MODE == 'archive'
         run: |
-          echo "正在克隆远程项目: ${{ env.TARGET_URL }} ..."
-          git clone ${{ env.TARGET_URL }} target-project
+          if [ "${{ env.MODE }}" = "compile" ]; then
+            echo "正在克隆远程项目: ${{ env.TARGET_URL }} ..."
+            git clone "${{ env.TARGET_URL }}" target-project
+          
+          elif [ "${{ env.MODE }}" = "archive" ]; then
+            mkdir -p archive-tmp/extracted target-project
+            
+            if [ "${{ env.ARCHIVE_TYPE }}" = "remote" ]; then
+              echo "正在下载远程压缩包: ${{ env.TARGET_URL }} ..."
+              curl -L -f -o archive-tmp/pkg "${{ env.TARGET_URL }}"
+              PKG_FILE="archive-tmp/pkg"
+              ORIG_NAME="${{ env.TARGET_URL }}"
+            else
+              echo "正在读取本地压缩包: ${{ env.LOCAL_PATH }} ..."
+              PKG_FILE="${{ env.LOCAL_PATH }}"
+              ORIG_NAME="${{ env.LOCAL_PATH }}"
+            fi
+
+            echo "正在解压压缩包..."
+            if [[ "${ORIG_NAME%%\?*}" =~ \.zip$ ]]; then
+              unzip -q "$PKG_FILE" -d archive-tmp/extracted
+            else
+              tar -xzf "$PKG_FILE" -C archive-tmp/extracted
+            fi
+
+            # 智能剥离单层嵌套根目录（防止解压后多套一层文件夹导致找不到 Dockerfile）
+            cd archive-tmp/extracted
+            ITEM_COUNT=$(ls -1A | wc -l)
+            FIRST_ITEM=$(ls -1A | head -n 1)
+            if [ "$ITEM_COUNT" -eq 1 ] && [ -d "$FIRST_ITEM" ]; then
+              echo "检测到单层嵌套目录 [$FIRST_ITEM]，自动将代码提取至根目录..."
+              mv "$FIRST_ITEM"/* ../../target-project/ 2>/dev/null || true
+              mv "$FIRST_ITEM"/.[!.]* ../../target-project/ 2>/dev/null || true
+            else
+              mv * ../../target-project/ 2>/dev/null || true
+              mv .[!.]* ../../target-project/ 2>/dev/null || true
+            fi
+          fi
           
       - name: 【编译模式】执行本地 Docker Build 现场编译
-        if: env.MODE == 'compile'
+        if: env.MODE == 'compile' || env.MODE == 'archive'
         run: |
           cd target-project
           
@@ -49,7 +112,7 @@ jobs:
           IMAGE_NAME_LOWER=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '[:upper:]' '[:lower:]')
           echo "IMAGE_NAME_LOWER=$IMAGE_NAME_LOWER" >> $GITHUB_ENV
           
-          # 智能判断优先级翻转：优先使用项目的标准 Dockerfile 构建
+          # 智能判断优先级：优先使用项目的标准 Dockerfile 构建
           if [ -f "Dockerfile" ]; then
             echo "✅ 发现标准 Dockerfile，正在执行安全编译..."
             docker build -t ${IMAGE_NAME_LOWER}:latest .
@@ -61,10 +124,11 @@ jobs:
             docker build -t ${IMAGE_NAME_LOWER}:latest .
           else
             echo "❌ 错误：该项目中既没有 Dockerfile 也没有可构建的 docker-compose.yml！"
+            ls -la
             exit 1
           fi
 
-      - name: 【拉取模式】直接拉取现现成镜像
+      - name: 【拉取模式】直接拉取现成镜像
         if: env.MODE == 'pull'
         run: |
           echo "正在从远程仓库拉取镜像: ${{ steps.parse-input.outputs.image_name }} ..."
@@ -77,8 +141,8 @@ jobs:
           FULL_FILE="${BASE_NAME}.tar.gz"
           
           echo "正在将镜像导出并压缩为 $FULL_FILE ..."
-          # 如果是编译出来的，使用全小写的镜像名进行保存
-          if [ "${{ env.MODE }}" = "compile" ]; then
+          # 如果是编译出来的（包含仓库编译和压缩包编译），使用全小写的镜像名进行保存
+          if [ "${{ env.MODE }}" = "compile" ] || [ "${{ env.MODE }}" = "archive" ]; then
             docker save ${{ env.IMAGE_NAME_LOWER }}:latest | gzip > "$FULL_FILE"
           else
             docker save ${{ steps.parse-input.outputs.image_name }} | gzip > "$FULL_FILE"
@@ -113,8 +177,8 @@ jobs:
             ### 📦 资源下载说明
             此资源由 GitHub Actions 自动构建生成。
             
-            - **构建模式**: ${{ env.MODE == 'compile' && '🛠️ 源码现场现场编译构建' || '🚚 远程现成镜像拉取' }}
-            - **目标源**: ${{ env.MODE == 'compile' && env.TARGET_URL || steps.parse-input.outputs.image_name }}
+            - **构建模式**: ${{ env.MODE == 'compile' && '🛠️ GitHub源码克隆编译' || (env.MODE == 'archive' && '🗜️ 源码压缩包解压编译' || '🚚 远程现成镜像拉取') }}
+            - **目标源**: ${{ env.MODE == 'pull' && steps.parse-input.outputs.image_name || (env.ARCHIVE_TYPE == 'local' && env.LOCAL_PATH || env.TARGET_URL) }}
             
             ${{ env.IS_SPLIT == 'true' && '⚠️ **注意：此镜像体积过大，已被自动切分为多个分卷文件。** 请下载所有分卷后合并。' || '✅ **此镜像未触发切分，只需下载单个文件即可。**' }}
             
