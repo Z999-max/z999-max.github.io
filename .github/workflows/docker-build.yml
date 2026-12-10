@@ -60,7 +60,7 @@ jobs:
             CLEAN_NAME=$(echo "${REPO}-${BRANCH}" | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
 
-          # 4. 判断是否为仓库 files/ 目录下的本地压缩包 (例如输入 files/app.zip 或 app.zip)
+          # 4. 判断是否为仓库 files/ 目录下的本地压缩包
           elif [[ -f "$RAW_INPUT" ]] || [[ -f "files/$RAW_INPUT" ]]; then
             echo "检测到仓库本地压缩包，启动本地解压编译模式..."
             echo "MODE=archive" >> $GITHUB_ENV
@@ -74,7 +74,7 @@ jobs:
             CLEAN_NAME=$(basename "$RAW_INPUT" | sed -E 's/\.(zip|tar\.gz|tgz)$//i' | sed 's/[^a-zA-Z0-9._-]/-/g')
             echo "image_name=$CLEAN_NAME" >> $GITHUB_OUTPUT
 
-          # 5. 全平台通用 Git 仓库自动探测 (支持 GitHub、GitLab、Gitee、Bitbucket 及任何自建 Git 服务器)
+          # 5. 全平台通用 Git 仓库自动探测
           elif [[ "$RAW_INPUT" =~ ^(https?|git|ssh):// ]] && ( [[ "$RAW_INPUT" == *.git ]] || git ls-remote --exit-code "$RAW_INPUT" HEAD >/dev/null 2>&1 ); then
             echo "检测到有效 Git 仓库地址 (全平台通用)，启动现场克隆编译模式..."
             echo "MODE=compile" >> $GITHUB_ENV
@@ -146,7 +146,6 @@ jobs:
         if: env.MODE == 'compile' || env.MODE == 'archive'
         run: |
           cd target-project
-          
           IMAGE_NAME_LOWER=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '[:upper:]' '[:lower:]')
           echo "IMAGE_NAME_LOWER=$IMAGE_NAME_LOWER" >> $GITHUB_ENV
           
@@ -174,7 +173,7 @@ jobs:
         run: |
           echo "release_tag=auto-release-$(date +%Y%m%d%H%M%S)" >> $GITHUB_OUTPUT
 
-      - name: 统一进行分卷打包与极致压缩，并生成一键导入命令
+      - name: 统一进行分卷打包与极致压缩，并生成说明文档
         run: |
           BASE_NAME=$(echo "${{ steps.parse-input.outputs.image_name }}" | tr '/' '_' | tr ':' '-')
           FULL_FILE="${BASE_NAME}.tar.gz"
@@ -184,28 +183,43 @@ jobs:
           echo "正在将镜像导出并压缩为 $FULL_FILE ..."
           if [ "${{ env.MODE }}" = "compile" ] || [ "${{ env.MODE }}" = "archive" ]; then
             docker save ${{ env.IMAGE_NAME_LOWER }}:latest | gzip > "$FULL_FILE"
+            MODE_TEXT="🛠️ 远程Git源码克隆编译"
+            [ "${{ env.MODE }}" = "archive" ] && MODE_TEXT="🗜️ 源码压缩包解压编译"
+            SOURCE_TEXT="${{ env.TARGET_URL }}"
+            [ "${{ env.ARCHIVE_TYPE }}" = "local" ] && SOURCE_TEXT="${{ env.LOCAL_PATH }}"
           else
             docker save ${{ steps.parse-input.outputs.image_name }} | gzip > "$FULL_FILE"
+            MODE_TEXT="🚚 远程现成镜像拉取"
+            SOURCE_TEXT="${{ steps.parse-input.outputs.image_name }}"
           fi
           
-          # 检查文件大小并决定是否切分
           FILE_SIZE_MB=$(du -m "$FULL_FILE" | cut -f1)
           if [ "$FILE_SIZE_MB" -gt 1500 ]; then
             echo "⚠️ 文件体积为 ${FILE_SIZE_MB}MB，超过安全阈值，启动分卷切分..."
             split -b 1500M -d --numeric-suffixes=00 "$FULL_FILE" "${FULL_FILE}."
             rm "$FULL_FILE"
-            echo "IS_SPLIT=true" >> $GITHUB_ENV
+            SPLIT_NOTICE="⚠️ **注意：此镜像体积过大，已被自动切分为多个分卷文件。** 请下载所有分卷后合并。"
           else
             echo "✅ 文件体积为 ${FILE_SIZE_MB}MB，无需切分。"
-            echo "IS_SPLIT=false" >> $GITHUB_ENV
+            SPLIT_NOTICE="✅ **此镜像未触发切分，只需下载单个文件即可。**"
           fi
           
           echo "base_name=$BASE_NAME" >> $GITHUB_ENV
-          echo "file_size_mb=$FILE_SIZE_MB" >> $GITHUB_ENV
 
-          # 动态生成服务器一键下载与导入命令
+          # 生成 Release 正文文件 release_body.md（彻底避免 YAML 多行缩进问题）
           {
-            echo "DEPLOY_CMD<<EOF"
+            echo "### 📦 资源下载说明"
+            echo "此资源由 GitHub Actions 自动构建生成。"
+            echo ""
+            echo "- **构建模式**: ${MODE_TEXT}"
+            echo "- **目标源**: \`${SOURCE_TEXT}\`"
+            echo "- **打包体积**: 约 \`${FILE_SIZE_MB} MB\`"
+            echo ""
+            echo "${SPLIT_NOTICE}"
+            echo ""
+            echo "### 🚀 远程 Linux 服务器一键下载并导入命令"
+            echo "直接在你的 Linux 服务器终端复制粘贴以下命令即可自动完成下载、合并与导入："
+            echo '```bash'
             for f in ${BASE_NAME}.tar.gz*; do
               echo "curl -fLO \"${DOWNLOAD_PREFIX}/${f}\""
             done
@@ -214,20 +228,6 @@ jobs:
               echo "rm -f ${BASE_NAME}.tar.gz.*"
             fi
             echo "docker load -i ${BASE_NAME}.tar.gz"
-            echo "EOF"
-          } >> $GITHUB_ENV
-
-      - name: 上传镜像到Release生成下载链接
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.set-tag.outputs.release_tag }}
-          files: ./${{ env.base_name }}.tar.gz*
-          name: "Docker 镜像构建包: ${{ steps.parse-input.outputs.image_name }}"
-          body: |
-            ### 📦 资源下载说明
-            此资源由 GitHub Actions 自动构建生成。
-            
-            - **构建模式**: ${{ env.MODE == 'compile' && '🛠️ 远程Git源码克隆编译' || (env.MODE == 'archive' && '🗜️ 源码压缩包解压编译' || '🚚 远程现成镜像拉取') }}
-            - **目标源**: ${{ env.MODE == 'pull' && steps.parse-input.outputs.image_name || (env.ARCHIVE_TYPE == 'local' && env.LOCAL_PATH || env.TARGET_URL) }}
-            - **打包体积**: 约 `${{ env.file_size_mb }} MB`
-            
+            echo '```'
+            echo ""
+            echo "### 🚚 手动下载后的本地导入命令"
